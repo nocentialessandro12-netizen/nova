@@ -1,0 +1,38 @@
+# Configurazione per Render (render.com): crea il servizio web e il disco per i dati
+services:
+  - type: web
+    name: nova
+    runtime: node
+    plan: starter            # serve un piano a pagamento per avere il disco permanente
+    region: frankfurt        # Europa
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /api/io
+    disk:
+      name: nova-dati
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      - key: NOVA_DATA_DIR
+        value: /var/data/dati
+      - key: NOVA_SITI_DIR
+        value: /var/data/siti
+      # Le chiavi segrete le inserisci tu nella dashboard di Render (non vanno mai su GitHub)
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: URL_SITO
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: STRIPE_PRICE_PRO
+        sync: false
+      - key: STRIPE_PRICE_MAX
+        sync: false
+      - key: STRIPE_PRICE_ULTRA
+        sync: false

@@ -32,6 +32,15 @@ ANTHROPIC_API_KEY=la-tua-chiave npm start
 
 ⚠️ Non pubblicare mai la chiave e non metterla nel codice.
 
+## Metterla online su Render
+
+Il file `render.yaml` contiene già tutta la configurazione: servizio web in Europa e disco permanente per database e siti.
+1. Su **render.com** accedi con GitHub.
+2. **New → Blueprint**, scegli il repository `nova` e premi **Apply**.
+3. Inserisci le variabili richieste. `URL_SITO` è l'indirizzo che ti dà Render, per esempio `https://nova-xxxx.onrender.com`.
+
+Serve il piano **Starter** (circa 7 $/mese) per avere il disco permanente: con il piano gratuito il database si cancella a ogni riavvio.
+
 ## Come attivare i pagamenti (Stripe)
 
 1. Crea un account su **stripe.com**. Prima usa la **modalità test**: si paga con carte finte, per esempio `4242 4242 4242 4242`.
@@ -83,7 +92,8 @@ Per creare un nuovo "modello Nova", aggiungi una voce in `MODELLI` dentro `serve
 - [x] Limiti di utilizzo per piano, per controllare i costi
 - [ ] Conversazioni salvate nel database (ora si perdono al riavvio)
 - [ ] Recupero password via email
-- [ ] Mettere Nova online (hosting + dominio)
+- [x] Configurazione per Render (`render.yaml`)
+- [ ] Dominio personalizzato
 - [ ] Strumento Discord (bot che crea server, canali e ruoli)
 - [ ] Pubblicazione dei siti su un dominio vero
 - [ ] Ricerca sul web

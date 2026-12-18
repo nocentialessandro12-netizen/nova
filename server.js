@@ -14,7 +14,7 @@ import { PIANI, ORDINE_PIANI, livello, costoUsd } from "./piani.js";
 import { stripe, creaCheckout, creaPortale, gestisciWebhook } from "./pagamenti.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
-const SITI_DIR = path.join(ROOT, "siti");
+const SITI_DIR = process.env.NOVA_SITI_DIR || path.join(ROOT, "siti");
 const PORT = process.env.PORT || 3000;
 const DEMO = !process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN;
 const client = DEMO ? null : new Anthropic();
@@ -126,7 +126,10 @@ app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), (req,
 app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 app.use(express.static(path.join(ROOT, "public")));
-app.use("/siti", express.static(SITI_DIR));
+// I siti creati dall'AI girano in una "sandbox": non possono usare l'account di chi li apre
+app.use("/siti", express.static(SITI_DIR, {
+  setHeaders: (res) => res.setHeader("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-modals"),
+}));
 
 // Chi è l'utente? (dal cookie di sessione)
 app.use((req, _res, next) => { req.utente = utenteDaToken(req.cookies[COOKIE]); next(); });
