@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nova</title>
+<style>
+  :root { --bg:#0b0b12; --pannello:#13131d; --bordo:#262636; --testo:#ececf3; --tenue:#9a9ab0; --viola:#8b5cf6; --viola2:#c084fc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--testo); height:100vh; display:flex; }
+  aside { width:290px; background:var(--pannello); border-right:1px solid var(--bordo); padding:20px; display:flex; flex-direction:column; gap:18px; overflow:auto; }
+  .logo { font-size:28px; font-weight:800; background:linear-gradient(90deg,var(--viola),var(--viola2)); -webkit-background-clip:text; color:transparent; }
+  h3 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.08em; color:var(--tenue); }
+  .modello { border:1px solid var(--bordo); border-radius:12px; padding:10px 12px; margin-bottom:8px; cursor:pointer; transition:.15s; }
+  .modello:hover { border-color:#3a3a52; }
+  .modello.attivo { border-color:var(--viola); background:#1c1830; }
+  .modello.bloccato { opacity:.45; }
+  .modello b { display:block; } .modello small { color:var(--tenue); }
+  .badge { float:right; font-size:10px; font-weight:700; padding:2px 7px; border-radius:20px; background:#26263a; color:var(--viola2); }
+  select, button { font:inherit; }
+  select { width:100%; padding:9px; background:var(--bg); color:var(--testo); border:1px solid var(--bordo); border-radius:10px; }
+  .demo { font-size:12px; background:#3b2a07; color:#fcd34d; padding:8px 10px; border-radius:10px; }
+  main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #chat { flex:1; overflow:auto; padding:30px max(20px, calc(50% - 380px)); }
+  .vuoto { text-align:center; margin-top:18vh; color:var(--tenue); }
+  .vuoto h1 { color:var(--testo); font-size:40px; margin-bottom:6px; }
+  .msg { margin-bottom:22px; line-height:1.6; white-space:pre-wrap; word-wrap:break-word; }
+  .msg.utente { background:#1d1d2b; padding:12px 16px; border-radius:16px; margin-left:auto; max-width:80%; width:fit-content; }
+  .msg.nova .chi { font-weight:700; color:var(--viola2); font-size:13px; margin-bottom:4px; }
+  .msg code { background:#1d1d2b; padding:1px 5px; border-radius:5px; }
+  .msg a { color:var(--viola2); }
+  .attivita { display:inline-block; margin:8px 0; padding:8px 12px; border-radius:10px; background:#1c1830; border:1px solid #3b2f63; font-size:14px; }
+  .attivita a { font-weight:700; }
+  .errore { color:#f87171; }
+  .pensa { color:var(--tenue); font-style:italic; }
+  form { display:flex; gap:10px; padding:16px max(20px, calc(50% - 380px)) 24px; }
+  textarea { flex:1; resize:none; padding:14px 16px; border-radius:14px; border:1px solid var(--bordo); background:var(--pannello); color:var(--testo); font:inherit; height:56px; }
+  textarea:focus { outline:none; border-color:var(--viola); }
+  form button { padding:0 22px; border:0; border-radius:14px; background:linear-gradient(90deg,var(--viola),var(--viola2)); color:#fff; font-weight:700; cursor:pointer; }
+  form button:disabled { opacity:.5; cursor:default; }
+  @media (max-width:760px){ body{flex-direction:column} aside{width:auto;max-height:42vh} }
+</style>
+</head>
+<body>
+<aside>
+  <div class="logo">✦ Nova</div>
+  <div id="avvisoDemo" class="demo" hidden>Modalità demo: manca la chiave API, le risposte sono simulate.</div>
+  <div>
+    <h3>Il tuo piano</h3>
+    <select id="piano">
+      <option value="free">Free</option>
+      <option value="pro">Pro</option>
+      <option value="max">Max</option>
+      <option value="ultra">Ultra</option>
+    </select>
+    <small style="color:var(--tenue);font-size:11px">(simulato: i pagamenti arriveranno con Stripe)</small>
+  </div>
+  <div>
+    <h3>Modelli</h3>
+    <div id="modelli"></div>
+  </div>
+  <button id="nuova" style="padding:10px;border-radius:10px;border:1px solid var(--bordo);background:none;color:var(--testo);cursor:pointer">+ Nuova chat</button>
+</aside>
+<main>
+  <div id="chat"><div class="vuoto"><h1>Ciao, sono Nova</h1><p>Chiedimi qualsiasi cosa. Prova: “Creami un sito per una pizzeria”.</p></div></div>
+  <form id="form">
+    <textarea id="input" placeholder="Scrivi a Nova…" autofocus></textarea>
+    <button id="invia">Invia</button>
+  </form>
+</main>
+<script>
+const PIANI = ["free","pro","max","ultra"];
+const $ = (id) => document.getElementById(id);
+let modelli = [], scelto = "nova-lite", conversazione = null, occupato = false;
+
+const esc = (s) => s.replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const formatta = (t) => esc(t)
+  .replace(/```[\w-]*\n?([\s\S]*?)```/g, "<code style='display:block;padding:10px'>$1</code>")
+  .replace(/`([^`]+)`/g, "<code>$1</code>")
+  .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+  .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>")
+  .replace(/\b_([^_\n]+)_\b/g, "<i>$1</i>")
+  .replace(/(\/siti\/[a-z0-9-]+\/)/g, "<a href='$1' target='_blank'>$1</a>");
+
+function disegnaModelli() {
+  const livello = PIANI.indexOf($("piano").value);
+  $("modelli").innerHTML = "";
+  for (const m of modelli) {
+    const bloccato = PIANI.indexOf(m.piano) > livello;
+    const el = document.createElement("div");
+    el.className = "modello" + (m.id === scelto ? " attivo" : "") + (bloccato ? " bloccato" : "");
+    el.innerHTML = `<span class="badge">${bloccato ? "🔒 " : ""}${m.piano.toUpperCase()}</span><b>${esc(m.nome)}</b><small>${esc(m.descrizione)}</small>`;
+    el.onclick = () => {
+      if (bloccato) return alert(`${m.nome} richiede il piano ${m.piano.toUpperCase()}.`);
+      if (m.id !== scelto) { scelto = m.id; nuovaChat(); }
+      disegnaModelli();
+    };
+    $("modelli").appendChild(el);
+  }
+}
+
+function nuovaChat() {
+  conversazione = null;
+  $("chat").innerHTML = `<div class="vuoto"><h1>${esc(modelli.find(m => m.id === scelto)?.nome ?? "Nova")}</h1><p>Nuova conversazione.</p></div>`;
+}
+
+function aggiungi(classe, html) {
+  $("chat").querySelector(".vuoto")?.remove();
+  const el = document.createElement("div");
+  el.className = "msg " + classe;
+  el.innerHTML = html;
+  $("chat").appendChild(el);
+  $("chat").scrollTop = $("chat").scrollHeight;
+  return el;
+}
+
+async function invia(testo) {
+  occupato = true; $("invia").disabled = true;
+  aggiungi("utente", esc(testo));
+  const nome = modelli.find(m => m.id === scelto).nome;
+  const box = aggiungi("nova", `<div class="chi">${esc(nome)}</div><div class="corpo"><span class="pensa">Sta pensando…</span></div>`);
+  const corpo = box.querySelector(".corpo");
+  // parti: sequenza ordinata di testo e riquadri attività
+  const parti = [];
+  let testoAccumulato = "";
+  const attivita = { push: (h) => parti.push({ h }), pop: () => { for (let i = parti.length - 1; i >= 0; i--) if (parti[i].h !== undefined) return parti.splice(i, 1); }, get length() { return parti.filter(x => x.h !== undefined).length; } };
+  const aggiungiTesto = (t) => { testoAccumulato += t; const u = parti[parti.length - 1]; if (u && u.t !== undefined) u.t += t; else parti.push({ t }); };
+  const ridisegna = () => {
+    corpo.innerHTML = parti.map(x => x.t !== undefined ? formatta(x.t) : x.h).join("");
+    $("chat").scrollTop = $("chat").scrollHeight;
+  };
+
+  try {
+    const r = await fetch("/api/chat", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messaggio: testo, modello: scelto, piano: $("piano").value, conversazione }),
+    });
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.errore || "Errore"); }
+    const lettore = r.body.getReader(), dec = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await lettore.read();
+      if (done) break;
+      buffer += dec.decode(value, { stream: true });
+      const pezzi = buffer.split("\n\n"); buffer = pezzi.pop();
+      for (const p of pezzi) {
+        if (!p.startsWith("data: ")) continue;
+        const ev = JSON.parse(p.slice(6));
+        if (ev.tipo === "inizio") conversazione = ev.conversazione;
+        else if (ev.tipo === "testo") { aggiungiTesto(ev.testo); ridisegna(); }
+        else if (ev.tipo === "strumento") {
+          if (ev.stato === "inizio") attivita.push(`<div class="attivita">🛠️ Sto costruendo il sito…</div>`);
+          else if (ev.stato === "fatto") { attivita.pop(); attivita.push(`<div class="attivita">✅ Sito pubblicato: <a href="${esc(ev.url)}" target="_blank">apri il sito ↗</a></div>`); }
+          else { attivita.pop(); attivita.push(`<div class="attivita errore">⚠️ Lo strumento ha avuto un problema</div>`); }
+          ridisegna();
+        }
+        else if (ev.tipo === "errore") { attivita.push(`<div class="errore">⚠️ ${esc(ev.testo)}</div>`); ridisegna(); }
+      }
+    }
+    if (!testoAccumulato && !attivita.length) corpo.innerHTML = "<i>(nessuna risposta)</i>";
+  } catch (e) {
+    corpo.innerHTML = `<span class="errore">⚠️ ${esc(e.message)}</span>`;
+  }
+  occupato = false; $("invia").disabled = false; $("input").focus();
+}
+
+$("form").onsubmit = (e) => {
+  e.preventDefault();
+  const t = $("input").value.trim();
+  if (!t || occupato) return;
+  $("input").value = "";
+  invia(t);
+};
+$("input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } };
+$("piano").onchange = () => {
+  const m = modelli.find(m => m.id === scelto);
+  if (PIANI.indexOf(m.piano) > PIANI.indexOf($("piano").value)) { scelto = "nova-lite"; nuovaChat(); }
+  disegnaModelli();
+};
+$("nuova").onclick = nuovaChat;
+
+fetch("/api/modelli").then(r => r.json()).then(d => {
+  modelli = d.modelli; $("avvisoDemo").hidden = !d.demo; disegnaModelli();
+});
+</script>
+</body>
+</html>

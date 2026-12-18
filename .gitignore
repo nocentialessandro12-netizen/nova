@@ -1,0 +1,4 @@
+node_modules/
+siti/*
+!siti/.gitkeep
+.env
