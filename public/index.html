@@ -19,6 +19,18 @@
   .badge { float:right; font-size:10px; font-weight:700; padding:2px 7px; border-radius:20px; background:#26263a; color:var(--viola2); }
   select, button { font:inherit; }
   select { width:100%; padding:9px; background:var(--bg); color:var(--testo); border:1px solid var(--bordo); border-radius:10px; }
+  .account { border:1px solid var(--bordo); border-radius:14px; padding:12px; }
+  .account .riga { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .account .email { font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .account .badge { float:none; }
+  .utilizzo { height:6px; background:#26263a; border-radius:6px; margin:12px 0 6px; overflow:hidden; }
+  .utilizzo div { height:100%; width:0; background:linear-gradient(90deg,var(--viola),var(--viola2)); transition:width .4s; }
+  .utilizzo div.pieno { background:#f87171; }
+  .account small { color:var(--tenue); font-size:11px; }
+  .migliora { display:block; text-align:center; margin-top:10px; padding:9px; border-radius:10px; background:linear-gradient(90deg,var(--viola),var(--viola2)); color:#fff; font-weight:700; text-decoration:none; font-size:14px; }
+  .bottoneBordo { padding:10px; border-radius:10px; border:1px solid var(--bordo); background:none; color:var(--testo); cursor:pointer; font:inherit; }
+  .esci { margin-top:auto; color:var(--tenue); }
+  .ok { font-size:12px; background:#0f2e1c; color:#86efac; padding:8px 10px; border-radius:10px; }
   .demo { font-size:12px; background:#3b2a07; color:#fcd34d; padding:8px 10px; border-radius:10px; }
   main { flex:1; display:flex; flex-direction:column; min-width:0; }
   #chat { flex:1; overflow:auto; padding:30px max(20px, calc(50% - 380px)); }
@@ -45,21 +57,19 @@
 <aside>
   <div class="logo">✦ Nova</div>
   <div id="avvisoDemo" class="demo" hidden>Modalità demo: manca la chiave API, le risposte sono simulate.</div>
-  <div>
-    <h3>Il tuo piano</h3>
-    <select id="piano">
-      <option value="free">Free</option>
-      <option value="pro">Pro</option>
-      <option value="max">Max</option>
-      <option value="ultra">Ultra</option>
-    </select>
-    <small style="color:var(--tenue);font-size:11px">(simulato: i pagamenti arriveranno con Stripe)</small>
+  <div id="avvisoPagamento" class="ok" hidden>✅ Pagamento riuscito! Il tuo nuovo piano è attivo.</div>
+  <div class="account">
+    <div class="riga"><span id="email" class="email"></span><span id="badgePiano" class="badge"></span></div>
+    <div class="utilizzo"><div id="barra"></div></div>
+    <small id="testoUtilizzo"></small>
+    <a href="/piani.html" class="migliora">⚡ Migliora piano</a>
   </div>
   <div>
     <h3>Modelli</h3>
     <div id="modelli"></div>
   </div>
-  <button id="nuova" style="padding:10px;border-radius:10px;border:1px solid var(--bordo);background:none;color:var(--testo);cursor:pointer">+ Nuova chat</button>
+  <button id="nuova" class="bottoneBordo">+ Nuova chat</button>
+  <button id="esci" class="bottoneBordo esci">Esci</button>
 </aside>
 <main>
   <div id="chat"><div class="vuoto"><h1>Ciao, sono Nova</h1><p>Chiedimi qualsiasi cosa. Prova: “Creami un sito per una pizzeria”.</p></div></div>
@@ -71,7 +81,7 @@
 <script>
 const PIANI = ["free","pro","max","ultra"];
 const $ = (id) => document.getElementById(id);
-let modelli = [], scelto = "nova-lite", conversazione = null, occupato = false;
+let modelli = [], piano = "free", scelto = "nova-lite", conversazione = null, occupato = false;
 
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const formatta = (t) => esc(t)
@@ -83,7 +93,7 @@ const formatta = (t) => esc(t)
   .replace(/(\/siti\/[a-z0-9-]+\/)/g, "<a href='$1' target='_blank'>$1</a>");
 
 function disegnaModelli() {
-  const livello = PIANI.indexOf($("piano").value);
+  const livello = PIANI.indexOf(piano);
   $("modelli").innerHTML = "";
   for (const m of modelli) {
     const bloccato = PIANI.indexOf(m.piano) > livello;
@@ -91,7 +101,7 @@ function disegnaModelli() {
     el.className = "modello" + (m.id === scelto ? " attivo" : "") + (bloccato ? " bloccato" : "");
     el.innerHTML = `<span class="badge">${bloccato ? "🔒 " : ""}${m.piano.toUpperCase()}</span><b>${esc(m.nome)}</b><small>${esc(m.descrizione)}</small>`;
     el.onclick = () => {
-      if (bloccato) return alert(`${m.nome} richiede il piano ${m.piano.toUpperCase()}.`);
+      if (bloccato) { if (confirm(`${m.nome} richiede il piano ${m.piano.toUpperCase()}. Vuoi vedere i piani?`)) location.href = "/piani.html"; return; }
       if (m.id !== scelto) { scelto = m.id; nuovaChat(); }
       disegnaModelli();
     };
@@ -133,9 +143,10 @@ async function invia(testo) {
   try {
     const r = await fetch("/api/chat", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messaggio: testo, modello: scelto, piano: $("piano").value, conversazione }),
+      body: JSON.stringify({ messaggio: testo, modello: scelto, conversazione }),
     });
-    if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(e.errore || "Errore"); }
+    if (r.status === 401) return location.href = "/accedi.html";
+    if (!r.ok) { const e = await r.json().catch(() => ({})); throw Object.assign(new Error(e.errore || "Errore"), { stato: r.status }); }
     const lettore = r.body.getReader(), dec = new TextDecoder();
     let buffer = "";
     while (true) {
@@ -154,12 +165,13 @@ async function invia(testo) {
           else { attivita.pop(); attivita.push(`<div class="attivita errore">⚠️ Lo strumento ha avuto un problema</div>`); }
           ridisegna();
         }
+        else if (ev.tipo === "fine" && ev.utilizzo !== undefined) mostraUtilizzo(ev.utilizzo);
         else if (ev.tipo === "errore") { attivita.push(`<div class="errore">⚠️ ${esc(ev.testo)}</div>`); ridisegna(); }
       }
     }
     if (!testoAccumulato && !attivita.length) corpo.innerHTML = "<i>(nessuna risposta)</i>";
   } catch (e) {
-    corpo.innerHTML = `<span class="errore">⚠️ ${esc(e.message)}</span>`;
+    corpo.innerHTML = `<span class="errore">⚠️ ${esc(e.message)}</span>` + (e.stato === 402 || e.stato === 403 ? ` <a href="/piani.html">Vedi i piani →</a>` : "");
   }
   occupato = false; $("invia").disabled = false; $("input").focus();
 }
@@ -172,15 +184,25 @@ $("form").onsubmit = (e) => {
   invia(t);
 };
 $("input").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("form").requestSubmit(); } };
-$("piano").onchange = () => {
-  const m = modelli.find(m => m.id === scelto);
-  if (PIANI.indexOf(m.piano) > PIANI.indexOf($("piano").value)) { scelto = "nova-lite"; nuovaChat(); }
-  disegnaModelli();
-};
+function mostraUtilizzo(perc) {
+  $("barra").style.width = perc + "%";
+  $("barra").classList.toggle("pieno", perc >= 90);
+  $("testoUtilizzo").textContent = `Utilizzo del mese: ${perc}%`;
+}
+$("esci").onclick = async () => { await fetch("/api/esci", { method: "POST" }); location.href = "/accedi.html"; };
 $("nuova").onclick = nuovaChat;
 
-fetch("/api/modelli").then(r => r.json()).then(d => {
-  modelli = d.modelli; $("avvisoDemo").hidden = !d.demo; disegnaModelli();
+fetch("/api/io").then(r => r.json()).then(d => {
+  if (!d.utente) return location.href = "/accedi.html";
+  modelli = d.modelli; piano = d.utente.piano;
+  $("avvisoDemo").hidden = !d.demo;
+  $("email").textContent = d.utente.email;
+  $("badgePiano").textContent = d.utente.piano.toUpperCase();
+  mostraUtilizzo(d.utente.utilizzo);
+  if (new URLSearchParams(location.search).get("pagamento") === "ok") { $("avvisoPagamento").hidden = false; history.replaceState(null, "", "/"); }
+  // parte dal modello migliore incluso nel piano
+  scelto = [...modelli].reverse().find(m => PIANI.indexOf(m.piano) <= PIANI.indexOf(piano))?.id ?? "nova-lite";
+  nuovaChat(); disegnaModelli();
 });
 </script>
 </body>

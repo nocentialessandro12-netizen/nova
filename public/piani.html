@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Piani · Nova</title>
+<style>
+  :root { --bg:#0b0b12; --pannello:#13131d; --bordo:#262636; --testo:#ececf3; --tenue:#9a9ab0; --viola:#8b5cf6; --viola2:#c084fc; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:radial-gradient(ellipse at top,#1e1638,var(--bg) 55%); color:var(--testo); min-height:100vh; padding:28px 20px 60px; }
+  header { max-width:1100px; margin:0 auto 30px; display:flex; justify-content:space-between; align-items:center; }
+  .logo { font-size:28px; font-weight:800; background:linear-gradient(90deg,var(--viola),var(--viola2)); -webkit-background-clip:text; color:transparent; text-decoration:none; }
+  header a.indietro { color:var(--tenue); text-decoration:none; }
+  h1 { text-align:center; font-size:clamp(28px,5vw,44px); margin:0 0 8px; }
+  .sotto { text-align:center; color:var(--tenue); margin:0 0 36px; }
+  .avviso { max-width:700px; margin:0 auto 24px; padding:12px 16px; border-radius:12px; text-align:center; font-size:14px; }
+  .avviso.giallo { background:#3b2a07; color:#fcd34d; }
+  .avviso.verde { background:#0f2e1c; color:#86efac; }
+  .griglia { max-width:1100px; margin:0 auto; display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px; }
+  .piano { background:var(--pannello); border:1px solid var(--bordo); border-radius:18px; padding:24px 22px; display:flex; flex-direction:column; position:relative; }
+  .piano.top { border-color:var(--viola); box-shadow:0 0 40px -12px var(--viola); }
+  .piano .etichetta { position:absolute; top:-11px; left:22px; background:linear-gradient(90deg,var(--viola),var(--viola2)); color:#fff; font-size:11px; font-weight:800; padding:3px 10px; border-radius:20px; }
+  .piano h2 { margin:0; font-size:22px; }
+  .prezzo { font-size:30px; font-weight:800; margin:10px 0 4px; }
+  .modello { color:var(--viola2); font-weight:600; font-size:14px; margin-bottom:16px; }
+  ul { list-style:none; padding:0; margin:0 0 22px; flex:1; color:#cfcfe0; font-size:14px; line-height:1.9; }
+  li::before { content:"✓  "; color:var(--viola2); font-weight:700; }
+  button { width:100%; padding:12px; border-radius:12px; font:inherit; font-weight:700; cursor:pointer; border:0; background:linear-gradient(90deg,var(--viola),var(--viola2)); color:#fff; }
+  button.secondario { background:#262638; color:var(--testo); }
+  button:disabled { opacity:.55; cursor:default; }
+  .gestisci { text-align:center; margin-top:30px; }
+  .gestisci button { width:auto; padding:11px 22px; }
+  .nota { text-align:center; color:var(--tenue); font-size:12px; margin-top:28px; }
+</style>
+</head>
+<body>
+<header>
+  <a class="logo" href="/">✦ Nova</a>
+  <a class="indietro" href="/">← Torna alla chat</a>
+</header>
+<h1>Scegli il tuo piano</h1>
+<p class="sotto">Più potenza, più strumenti. Disdici quando vuoi.</p>
+<div id="avvisi"></div>
+<div class="griglia" id="griglia"></div>
+<div class="gestisci" id="gestisci" hidden><button class="secondario" id="btnPortale">Gestisci abbonamento, fatture e disdetta</button></div>
+<p class="nota">Pagamenti sicuri con Stripe. Prezzi IVA inclusa. Nova è basata sui modelli Claude di Anthropic.</p>
+<script>
+const DETTAGLI = {
+  free:  { modello: "Nova Lite", punti: ["Chat veloce", "Domande e risposte", "Utilizzo base"] },
+  pro:   { modello: "Nova Pro + Lite", punti: ["Tutto di Free", "Creazione di siti web", "Codice e progetti", "Utilizzo esteso"] },
+  max:   { modello: "Nova Max + Pro + Lite", punti: ["Tutto di Pro", "Modello molto potente", "Progetti grandi e agenti", "Utilizzo elevato"] },
+  ultra: { modello: "Nova Ultra + tutti", punti: ["Tutto di Max", "Il modello più potente", "Tutti gli strumenti", "Utilizzo massimo"] },
+};
+const ORDINE = ["free", "pro", "max", "ultra"];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let stato;
+
+async function carica() {
+  stato = await (await fetch("/api/io")).json();
+  const mio = stato.utente?.piano ?? null;
+  const avvisi = [];
+  const q = new URLSearchParams(location.search);
+  if (q.get("pagamento") === "annullato") avvisi.push(`<div class="avviso giallo">Pagamento annullato: non ti è stato addebitato nulla.</div>`);
+  if (stato.pagamentiFinti) avvisi.push(`<div class="avviso giallo">Modalità prova: i piani si attivano senza pagare. Con Stripe configurato si paga davvero.</div>`);
+  $("avvisi").innerHTML = avvisi.join("");
+
+  $("griglia").innerHTML = stato.piani.map((p) => {
+    const d = DETTAGLI[p.id];
+    let bottone;
+    if (mio === p.id) bottone = `<button class="secondario" disabled>Il tuo piano</button>`;
+    else if (p.id === "free") bottone = mio && mio !== "free" ? `<button class="secondario" data-free>Torna a Free</button>` : `<button class="secondario" data-inizia>Inizia gratis</button>`;
+    else bottone = `<button data-piano="${p.id}">${mio && ORDINE.indexOf(mio) > ORDINE.indexOf(p.id) ? "Passa a" : "Scegli"} ${esc(p.nome)}</button>`;
+    return `<div class="piano ${p.id === "ultra" ? "top" : ""}">
+      ${p.id === "ultra" ? `<span class="etichetta">IL PIÙ POTENTE</span>` : ""}
+      <h2>${esc(p.nome)}</h2>
+      <div class="prezzo">${esc(p.prezzo)}</div>
+      <div class="modello">${esc(d.modello)}</div>
+      <ul>${d.punti.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+      ${bottone}
+    </div>`;
+  }).join("");
+
+  $("gestisci").hidden = !stato.utente?.haAbbonamento;
+  document.querySelectorAll("[data-piano]").forEach((b) => b.onclick = () => abbonati(b.dataset.piano, b));
+  document.querySelectorAll("[data-inizia]").forEach((b) => b.onclick = () => location.href = stato.utente ? "/" : "/accedi.html?registrati");
+  document.querySelectorAll("[data-free]").forEach((b) => b.onclick = () => portale(b));
+}
+
+async function chiama(url, corpo, bottone) {
+  if (!stato.utente) return location.href = "/accedi.html?registrati";
+  bottone.disabled = true;
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(corpo) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.errore || "Errore");
+    if (d.url) return location.href = d.url;   // pagina di Stripe
+    await carica();
+  } catch (e) { alert(e.message); bottone.disabled = false; }
+}
+const abbonati = (piano, b) => chiama("/api/abbonati", { piano }, b);
+const portale = (b) => chiama("/api/portale", {}, b);
+$("btnPortale").onclick = (e) => portale(e.target);
+carica();
+</script>
+</body>
+</html>

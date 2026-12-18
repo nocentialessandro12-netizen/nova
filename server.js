@@ -1,22 +1,29 @@
 // Nova — server principale
-// Avvio: ANTHROPIC_API_KEY=... npm start   (senza chiave parte in "modalità demo")
+// Avvio: npm start   (vedi LEGGIMI.md per chiavi API e Stripe)
 import express from "express";
+import cookieParser from "cookie-parser";
 import Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
+import { db } from "./db.js";
+import { registra, accedi, esci, utenteDaToken, opzioniCookie, ErroreUtente, troppiTentativi, COOKIE } from "./auth.js";
+import { PIANI, ORDINE_PIANI, livello, costoUsd } from "./piani.js";
+import { stripe, creaCheckout, creaPortale, gestisciWebhook } from "./pagamenti.js";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const SITI_DIR = path.join(ROOT, "siti");
 const PORT = process.env.PORT || 3000;
 const DEMO = !process.env.ANTHROPIC_API_KEY && !process.env.ANTHROPIC_AUTH_TOKEN;
 const client = DEMO ? null : new Anthropic();
+// Senza Stripe e senza chiave API (tutto in prova) si può cambiare piano senza pagare.
+// Appena c'è una chiave API vera questo si spegne da solo: nessuno usa i modelli costosi gratis.
+const PAGAMENTI_FINTI = !stripe && DEMO;
 
 // ─── I modelli Nova ─────────────────────────────────────────────
 // Ogni modello Nova = motore Claude + personalità + strumenti + piano richiesto
-const PIANI = ["free", "pro", "max", "ultra"];
 const MODELLI = {
   "nova-lite": {
     nome: "Nova Lite", motore: "claude-haiku-5-5", piano: "free", effort: "low",
@@ -76,34 +83,135 @@ const STRUMENTI = {
 };
 
 // ─── Conversazioni (in memoria per ora; poi database) ───────────
+// ─── Conversazioni (in memoria; ognuna appartiene a un utente) ──
 const conversazioni = new Map();
+
+// ─── Consumi e budget ───────────────────────────────────────────
+const spesaDelMese = (utenteId) => db.prepare(`
+  SELECT COALESCE(SUM(costo_usd), 0) AS tot FROM consumi
+  WHERE utente_id = ? AND creato_il >= strftime('%Y-%m-01 00:00:00', 'now')`).get(utenteId).tot;
+
+function registraConsumo(utenteId, msg) {
+  const costo = costoUsd(msg.model, msg.usage);
+  db.prepare("INSERT INTO consumi (utente_id, modello, token_input, token_output, costo_usd) VALUES (?, ?, ?, ?, ?)")
+    .run(utenteId, msg.model, msg.usage.input_tokens ?? 0, msg.usage.output_tokens ?? 0, costo);
+}
+
+function statoUtente(u) {
+  const budget = PIANI[u.piano].budgetMensileUsd;
+  return {
+    email: u.email,
+    piano: u.piano,
+    utilizzo: Math.min(100, Math.round((spesaDelMese(u.id) / budget) * 100)),
+    haAbbonamento: !!u.stripe_sub,
+  };
+}
 
 // ─── Server ─────────────────────────────────────────────────────
 const app = express();
+app.set("trust proxy", 1);
+
+// Il webhook di Stripe vuole il corpo "grezzo" per verificare la firma: va prima di express.json
+app.post("/api/stripe/webhook", express.raw({ type: "application/json" }), (req, res) => {
+  if (!stripe) return res.status(404).end();
+  try {
+    gestisciWebhook(req.body, req.headers["stripe-signature"]);
+    res.json({ ricevuto: true });
+  } catch (err) {
+    console.error("Webhook Stripe rifiutato:", err.message);
+    res.status(400).send("Firma non valida");
+  }
+});
+
 app.use(express.json({ limit: "1mb" }));
+app.use(cookieParser());
 app.use(express.static(path.join(ROOT, "public")));
 app.use("/siti", express.static(SITI_DIR));
 
-app.get("/api/modelli", (_req, res) => {
+// Chi è l'utente? (dal cookie di sessione)
+app.use((req, _res, next) => { req.utente = utenteDaToken(req.cookies[COOKIE]); next(); });
+const richiediLogin = (req, res, next) => req.utente ? next() : res.status(401).json({ errore: "Devi accedere" });
+
+const conErrori = (fn) => async (req, res) => {
+  try { await fn(req, res); }
+  catch (err) {
+    if (err instanceof ErroreUtente) return res.status(400).json({ errore: err.message });
+    console.error(err);
+    res.status(500).json({ errore: "Errore interno, riprova" });
+  }
+};
+
+// ─── Account ────────────────────────────────────────────────────
+app.post("/api/registrati", conErrori(async (req, res) => {
+  if (troppiTentativi(req.ip)) return res.status(429).json({ errore: "Troppi tentativi, riprova tra qualche minuto" });
+  const token = await registra(req.body?.email, req.body?.password);
+  res.cookie(COOKIE, token, opzioniCookie()).json({ ok: true });
+}));
+
+app.post("/api/accedi", conErrori(async (req, res) => {
+  if (troppiTentativi(req.ip)) return res.status(429).json({ errore: "Troppi tentativi, riprova tra qualche minuto" });
+  const token = await accedi(req.body?.email, req.body?.password);
+  res.cookie(COOKIE, token, opzioniCookie()).json({ ok: true });
+}));
+
+app.post("/api/esci", (req, res) => {
+  esci(req.cookies[COOKIE]);
+  res.clearCookie(COOKIE, { path: "/" }).json({ ok: true });
+});
+
+app.get("/api/io", (req, res) => {
   res.json({
+    utente: req.utente ? statoUtente(req.utente) : null,
     demo: DEMO,
+    pagamentiFinti: PAGAMENTI_FINTI,
+    piani: ORDINE_PIANI.map((id) => ({ id, nome: PIANI[id].nome, prezzo: PIANI[id].prezzo })),
     modelli: Object.entries(MODELLI).map(([id, m]) => ({ id, nome: m.nome, piano: m.piano, descrizione: m.descrizione })),
   });
 });
 
-app.post("/api/chat", async (req, res) => {
-  const { messaggio, modello: modelloId, piano, conversazione } = req.body ?? {};
+// ─── Abbonamenti ────────────────────────────────────────────────
+app.post("/api/abbonati", richiediLogin, conErrori(async (req, res) => {
+  const piano = req.body?.piano;
+  if (!PIANI[piano] || piano === "free") throw new ErroreUtente("Piano non valido");
+
+  if (PAGAMENTI_FINTI) {
+    db.prepare("UPDATE utenti SET piano = ? WHERE id = ?").run(piano, req.utente.id);
+    return res.json({ ok: true, finto: true });
+  }
+  if (!stripe) throw new ErroreUtente("I pagamenti non sono ancora attivi");
+  // Chi ha già un abbonamento lo cambia dall'area clienti (così non paga due volte)
+  if (req.utente.stripe_sub) return res.json({ url: await creaPortale(req.utente) });
+  res.json({ url: await creaCheckout(req.utente, piano) });
+}));
+
+app.post("/api/portale", richiediLogin, conErrori(async (req, res) => {
+  if (PAGAMENTI_FINTI) {
+    db.prepare("UPDATE utenti SET piano = 'free' WHERE id = ?").run(req.utente.id);
+    return res.json({ ok: true, finto: true });
+  }
+  if (!stripe) throw new ErroreUtente("I pagamenti non sono ancora attivi");
+  res.json({ url: await creaPortale(req.utente) });
+}));
+
+// ─── Chat ───────────────────────────────────────────────────────
+app.post("/api/chat", richiediLogin, async (req, res) => {
+  const { messaggio, modello: modelloId, conversazione } = req.body ?? {};
+  const utente = req.utente;
   const modello = MODELLI[modelloId];
-  if (!modello || typeof messaggio !== "string" || !messaggio.trim()) {
+  if (!modello || typeof messaggio !== "string" || !messaggio.trim() || messaggio.length > 20000) {
     return res.status(400).json({ errore: "Richiesta non valida" });
   }
-  // Controllo del piano (per ora il piano arriva dal browser: con login e Stripe arriverà dal database)
-  if (PIANI.indexOf(piano) < PIANI.indexOf(modello.piano)) {
-    return res.status(403).json({ errore: `${modello.nome} richiede il piano ${modello.piano.toUpperCase()}` });
+  // Il piano arriva dal database, non dal browser
+  if (livello(utente.piano) < livello(modello.piano)) {
+    return res.status(403).json({ errore: `${modello.nome} richiede il piano ${PIANI[modello.piano].nome}` });
+  }
+  if (spesaDelMese(utente.id) >= PIANI[utente.piano].budgetMensileUsd) {
+    return res.status(402).json({ errore: "Hai esaurito l'utilizzo del tuo piano per questo mese. Passa a un piano superiore per continuare." });
   }
 
-  const convId = typeof conversazione === "string" && conversazioni.has(conversazione) ? conversazione : crypto.randomUUID();
-  const conv = conversazioni.get(convId) ?? { modello: modelloId, messaggi: [] };
+  const esistente = typeof conversazione === "string" ? conversazioni.get(conversazione) : null;
+  const convId = esistente && esistente.utenteId === utente.id ? conversazione : crypto.randomUUID();
+  const conv = conversazioni.get(convId) ?? { utenteId: utente.id, modello: modelloId, messaggi: [] };
   if (conv.modello !== modelloId) conv.messaggi = []; // cambio modello = nuova conversazione
   conv.modello = modelloId;
   conversazioni.set(convId, conv);
@@ -117,7 +225,7 @@ app.post("/api/chat", async (req, res) => {
 
   try {
     if (DEMO) await rispostaDemo(modello, messaggio, invia);
-    else await agente(modello, conv.messaggi, invia);
+    else await agente(modello, conv.messaggi, invia, (msg) => registraConsumo(utente.id, msg));
   } catch (err) {
     console.error(err);
     const testo = err instanceof Anthropic.AuthenticationError ? "Chiave API non valida."
@@ -126,12 +234,12 @@ app.post("/api/chat", async (req, res) => {
       : "Errore interno.";
     invia("errore", { testo });
   }
-  invia("fine", {});
+  invia("fine", { utilizzo: statoUtente(utente).utilizzo });
   res.end();
 });
 
 // ─── Il ciclo dell'agente: pensa → usa strumenti → continua ─────
-async function agente(modello, messaggi, invia) {
+async function agente(modello, messaggi, invia, alConsumo) {
   const tools = modello.strumenti.map((n) => STRUMENTI[n].definizione);
   const conFallback = modello.motore !== "claude-haiku-5-5";
   let tentativiJson = 0;
@@ -153,6 +261,7 @@ async function agente(modello, messaggi, invia) {
     try {
       msg = await stream.finalMessage();
       tentativiJson = 0;
+      alConsumo(msg);
     } catch (err) {
       if (err instanceof Anthropic.APIError || tentativiJson++ >= 2) throw err;
       continue; // input dello strumento illeggibile o connessione caduta: ripeti il giro
@@ -214,7 +323,11 @@ function htmlDemo(richiesta) {
 <body><main><h1>✨ Creato da Nova</h1><p>Hai chiesto: “${esc}”</p><p>Questo è un sito di esempio (modalità demo).</p></main></body></html>`;
 }
 
+
 await fs.mkdir(SITI_DIR, { recursive: true });
 app.listen(PORT, () => {
-  console.log(`Nova è attiva su http://localhost:${PORT}${DEMO ? "  (modalità DEMO: nessuna chiave API)" : ""}`);
+  console.log(`Nova è attiva su http://localhost:${PORT}`);
+  if (DEMO) console.log("  • Modalità DEMO: nessuna chiave API, risposte simulate");
+  if (PAGAMENTI_FINTI) console.log("  • Pagamenti FINTI: si cambia piano senza pagare (solo in prova)");
+  else if (!stripe) console.log("  • Stripe non configurato: i piani a pagamento non si possono acquistare");
 });

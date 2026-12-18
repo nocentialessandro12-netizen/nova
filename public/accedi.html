@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Accedi · Nova</title>
+<style>
+  :root { --bg:#0b0b12; --pannello:#13131d; --bordo:#262636; --testo:#ececf3; --tenue:#9a9ab0; --viola:#8b5cf6; --viola2:#c084fc; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; font-family:system-ui,-apple-system,sans-serif; background:radial-gradient(ellipse at top,#1e1638,var(--bg) 60%); color:var(--testo); padding:20px; }
+  .scheda { width:100%; max-width:400px; background:var(--pannello); border:1px solid var(--bordo); border-radius:20px; padding:32px 28px; }
+  .logo { font-size:34px; font-weight:800; text-align:center; background:linear-gradient(90deg,var(--viola),var(--viola2)); -webkit-background-clip:text; color:transparent; }
+  p.sotto { text-align:center; color:var(--tenue); margin:4px 0 24px; }
+  .schede { display:flex; background:var(--bg); border-radius:12px; padding:4px; margin-bottom:20px; }
+  .schede button { flex:1; padding:10px; border:0; border-radius:9px; background:none; color:var(--tenue); font:inherit; font-weight:600; cursor:pointer; }
+  .schede button.attiva { background:#262638; color:var(--testo); }
+  label { display:block; font-size:13px; color:var(--tenue); margin:12px 0 6px; }
+  input { width:100%; padding:12px 14px; border-radius:12px; border:1px solid var(--bordo); background:var(--bg); color:var(--testo); font:inherit; font-size:16px; }
+  input:focus { outline:none; border-color:var(--viola); }
+  button.invia { width:100%; margin-top:22px; padding:13px; border:0; border-radius:12px; background:linear-gradient(90deg,var(--viola),var(--viola2)); color:#fff; font:inherit; font-weight:700; font-size:16px; cursor:pointer; }
+  button.invia:disabled { opacity:.6; }
+  .errore { color:#f87171; font-size:14px; margin-top:14px; min-height:1em; }
+</style>
+</head>
+<body>
+<div class="scheda">
+  <div class="logo">✦ Nova</div>
+  <p class="sotto">L'AI che fa tutto per te</p>
+  <div class="schede">
+    <button type="button" id="tabAccedi" class="attiva">Accedi</button>
+    <button type="button" id="tabRegistrati">Registrati</button>
+  </div>
+  <form id="form">
+    <label for="email">Email</label>
+    <input id="email" type="email" autocomplete="email" required>
+    <label for="password">Password</label>
+    <input id="password" type="password" autocomplete="current-password" required minlength="8">
+    <button class="invia" id="invia">Accedi</button>
+    <div class="errore" id="errore"></div>
+  </form>
+</div>
+<script>
+let modo = new URLSearchParams(location.search).has("registrati") ? "registrati" : "accedi";
+const $ = (id) => document.getElementById(id);
+function imposta(m) {
+  modo = m;
+  $("tabAccedi").classList.toggle("attiva", m === "accedi");
+  $("tabRegistrati").classList.toggle("attiva", m === "registrati");
+  $("invia").textContent = m === "accedi" ? "Accedi" : "Crea account";
+  $("password").autocomplete = m === "accedi" ? "current-password" : "new-password";
+  $("password").placeholder = m === "accedi" ? "" : "Almeno 8 caratteri";
+  $("errore").textContent = "";
+}
+$("tabAccedi").onclick = () => imposta("accedi");
+$("tabRegistrati").onclick = () => imposta("registrati");
+imposta(modo);
+
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("invia").disabled = true; $("errore").textContent = "";
+  try {
+    const r = await fetch("/api/" + modo, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: $("email").value, password: $("password").value }),
+    });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.errore || "Errore");
+    location.href = "/";
+  } catch (err) {
+    $("errore").textContent = err.message;
+  }
+  $("invia").disabled = false;
+};
+</script>
+</body>
+</html>
